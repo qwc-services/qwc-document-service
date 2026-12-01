@@ -1,26 +1,26 @@
 import atexit
 import glob
-import jpype
 import json
 import multiprocessing
 import os
-import requests
 import shutil
 import tempfile
 import traceback
-
-from flask import Flask, Response, request, jsonify, make_response, send_file
-from flask_restx import Resource
 from concurrent.futures.process import BrokenProcessPool
 
+import jpype
+import requests
+from flask import Flask, jsonify, make_response, request, send_file
+from flask_restx import Resource
 from qwc_services_core.api import Api
 from qwc_services_core.app import app_nocache
-from qwc_services_core.auth import auth_manager, optional_auth, get_identity
-from qwc_services_core.tenant_handler import (
-    TenantHandler, TenantPrefixMiddleware, TenantSessionInterface)
-from qwc_services_core.runtime_config import RuntimeConfig
+from qwc_services_core.auth import auth_manager, get_identity, optional_auth
 from qwc_services_core.permissions_reader import PermissionsReader
+from qwc_services_core.runtime_config import RuntimeConfig
+from qwc_services_core.tenant_handler import TenantHandler, TenantPrefixMiddleware, TenantSessionInterface
+
 from report_compiler import ReportCompiler
+
 
 class PrefixMiddleware:
     def __init__(self, app, prefix):
@@ -100,7 +100,12 @@ class Worker:
         max_memory = os.environ.get('MAX_MEMORY', '1024M')
         app.logger.info("The maximum Java heap size is set to '%s'", max_memory)
 
-        jpype.startJVM(f"-DJava.awt.headless=true", f"-Xmx{max_memory}", "-Djava.util.logging.config.file=" + os.path.join(libdir, "logging.properties"), classpath=classpath)
+        jpype.startJVM(
+            "-DJava.awt.headless=true",
+            f"-Xmx{max_memory}",
+            "-Djava.util.logging.config.file=" + os.path.join(libdir, "logging.properties"),
+            classpath=classpath
+        )
 
         # register cleanup
         atexit.register(Worker.cleanup_worker)
@@ -122,7 +127,7 @@ class Worker:
             lang, country = locale.split("_")
             Locale = jpype.java.util.Locale
             Locale.setDefault(Locale(lang, country))
-            app.logger.info("JVM locale: %s" % Locale.getDefault())
+            app.logger.info(f"JVM locale: {Locale.getDefault()}")
 
             report_compiler = ReportCompiler(app.logger)
             result = report_compiler.get_document(config, permitted_resources, tenant, template, args, format)
@@ -130,12 +135,12 @@ class Worker:
             try:
                 with open(os.path.join(tmpdir, "stdout")) as fh:
                     app.logger.debug("JVM stdout:\n" + fh.read())
-            except:
+            except Exception:
                 pass
             try:
                 with open(os.path.join(tmpdir, "stderr")) as fh:
                     app.logger.debug("JVM stderr:\n" + fh.read())
-            except:
+            except Exception:
                 pass
             shutil.rmtree(tmpdir)
 
@@ -199,15 +204,18 @@ class Document(Resource):
             "xlsx": "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
             "xml": "application/xml"
         }
-        if not format in supported_formats:
-            app.logger.warning("Unsupported format: %s" % format)
-            return make_response("Unsupported format: %s" % format, 400)
+        if format not in supported_formats:
+            app.logger.warning(f"Unsupported format: {format}")
+            return make_response(f"Unsupported format: {format}", 400)
 
         # Try 3 times
-        for i in range(0, 3):
-            app.logger.debug("Launching job attempt %d..." % i)
+        for i in range(3):
+            app.logger.debug(f"Launching job attempt {i}...")
             try:
-                code, result = pool.apply(Worker.process_job, args=(config, permitted_resources, tenant, template, dict(request.args), format))
+                code, result = pool.apply(
+                    Worker.process_job,
+                    args=(config, permitted_resources, tenant, template, dict(request.args), format)
+                )
                 break
             except (BrokenProcessPool, EOFError):
                 recreate_pool()

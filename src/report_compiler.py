@@ -1,10 +1,6 @@
 import configparser
-import freetype
 import glob
 import io
-import jpype
-import jpype.imports
-from jpype.types import *
 import os
 import re
 import shutil
@@ -12,10 +8,13 @@ import tempfile
 import traceback
 import uuid
 from xml.etree import ElementTree
-from sqlalchemy.sql import text as sql_text
 
+import freetype
+import jpype
+import jpype.imports
+from jpype.types import *  # noqa: F403
 from qwc_services_core.database import DatabaseEngine
-
+from sqlalchemy.sql import text as sql_text
 
 db_engine = DatabaseEngine()
 
@@ -75,7 +74,7 @@ class ReportCompiler:
 
         # Load custom fonts
         custom_fonts_dir = os.getenv("FONT_DIR", os.path.join(os.path.dirname(__file__), 'fonts'))
-        self.logger.info("Looking for additional fonts in %s" % custom_fonts_dir)
+        self.logger.info(f"Looking for additional fonts in {custom_fonts_dir}")
         custom_fonts = {}
         for fontpath in glob.glob(os.path.join(custom_fonts_dir, "*.ttf")):
             try:
@@ -92,7 +91,7 @@ class ReportCompiler:
                     face = "Italic"
                 custom_fonts[font_name] = custom_fonts.get(font_name, {})
                 custom_fonts[font_name][face] = fontpath
-            except:
+            except Exception:  # noqa: PERF203
                 filename = os.path.basename(fontpath)
                 name, face = (filename[:-4] + "-Regular").split("-")[0:2]
                 custom_fonts[name] = custom_fonts.get(name, {})
@@ -118,7 +117,7 @@ class ReportCompiler:
                     setter(font_face)
                     added_faces.append(face)
             if added_faces:
-                self.logger.info("Adding custom font %s with faces %s" % (font_name, ",".join(added_faces)))
+                self.logger.info(f"Adding custom font {font_name} with faces {','.join(added_faces)}")
                 fonts.add(font_family)
         self.jContext.setExtensions(self.FontFamily, fonts)
 
@@ -144,7 +143,7 @@ class ReportCompiler:
             return self.JREmptyDataSource()
         pgservice = self.pgservices.get(datasource)
         if not pgservice:
-            self.logger.warning("Cannot resolve datasource %s for report %s to a pgservice" % (datasource, report_filename))
+            self.logger.warning(f"Cannot resolve datasource {datasource} for report {report_filename} to a pgservice")
             return self.JREmptyDataSource()
         else:
             dbUrl = "jdbc:postgresql://{host}:{port}/{dbname}".format(
@@ -152,24 +151,26 @@ class ReportCompiler:
             )
             dbUser = pgservice.get("user")
             dbPass = pgservice.get("password")
-            self.logger.info("Resolved datasource %s to %s" % (datasource, dbUrl))
+            self.logger.info(f"Resolved datasource {datasource} to {dbUrl}")
             conn = self.DriverManager.getConnection(dbUrl, dbUser, dbPass)
-            self.logger.info("Connected to database %s" % (dbUrl))
+            self.logger.info(f"Connected to database {dbUrl}")
             open_conns.append(conn)
             return conn
 
     def fill_report(self, template, fill_params, resources, single_report, tmpdir, permitted_resources):
-        """ Compile a report (or subreport), resolving the datasource, mapping parameter values, and processing permitted subreports.
+        """ Compile a report (or subreport), resolving the datasource, mapping parameter values,
+            and processing permitted subreports.
 
             :param template str: The report template name
             :param fill_params dict: Report fill parameters
             :param resources dict: Resource configuration
-            :param single_report bool: Whether to produce single report, passing the array of feature IDs, instead of producing one report per feature
+            :param single_report bool: Whether to produce single report, passing the array of feature IDs,
+                                       instead of producing one report per feature
             :param tmpdir str: Tempdir in which to write processed .jrxml sources and compiled .jasper reports
             :param list permitted_resources: Document template permissions
         """
 
-        self.logger.info("Processing report %s" % template)
+        self.logger.info(f"Processing report {template}")
 
         # Compile jrxml if jasper does not exist, or if subreports need to be filtered
         report_file = os.path.join(self.report_dir, template + ".jasper")
@@ -187,8 +188,10 @@ class ReportCompiler:
         resource = next((x for x in resources if x["template"] == template), {})
 
         # Read datasource from resource or from default data adapter
-        datasource = resource.get("datasource", self.jasper_prop_value(jasper_report.getProperty("com.jaspersoft.studio.data.defaultdataadapter")))
-        self.logger.info("Report datasource is " + datasource)
+        datasource = resource.get(
+            "datasource", self.jasper_prop_value(jasper_report.getProperty("com.jaspersoft.studio.data.defaultdataadapter"))
+        )
+        self.logger.info(f"Report datasource is {datasource}")
 
         # Extract primary key and table name from resource or from query
         data_param = None
@@ -198,7 +201,7 @@ class ReportCompiler:
             data_pkey = resource.get("primary_key")
             data_param = resource.get("parameter_name")
 
-            if query and data_table is None or data_pkey is None:
+            if (query and data_table is None) or data_pkey is None:
                 statement = re.sub(r"\s+", " ", query)
                 m = re.search(r'(["A-Za-z0-9_.]+)\s+WHERE', statement)
                 if m:
@@ -208,24 +211,28 @@ class ReportCompiler:
                     data_pkey = m.group(1).strip('"')
                     data_param = m.group(2)
             if query and (data_table is None or data_pkey is None or data_param is None):
-                self.logger.error("Unable to extract table name/primary key/parameter from query, please define them manually in the resource entry")
+                self.logger.error(
+                    "Unable to extract table name/primary key/parameter from query, " +
+                    "please define them manually in the resource entry"
+                )
                 return None
-            self.logger.info("Data table=%s, PK=%s, param=%s " % (data_table, data_pkey, data_param))
+            self.logger.info(f"Data table={data_table}, PK={data_pkey}, param={data_param} ")
 
             # Resolve feature parameter
             if fill_params.get("feature") == "*":
                 db = db_engine.db_engine("postgresql:///?service=" + str(datasource))
                 self.logger.info("Resolving feature=*")
                 with db.connect() as conn:
-                    query = sql_text("SELECT {pkey} from {table}".format(pkey=data_pkey, table=data_table))
+                    query = sql_text(f"SELECT {data_pkey} from {data_table}")
                     result = conn.execute(query).mappings()
-                    to_str_if_uuid = lambda value: str(value) if isinstance(value, uuid.UUID) else value
-                    fill_params[data_param] = list([to_str_if_uuid(row[data_pkey]) for row in result])
-                    self.logger.info("Changed feature=* to %s=%s" % (data_param, fill_params[data_param]))
+                    def to_str_if_uuid(value):
+                        return str(value) if isinstance(value, uuid.UUID) else value
+                    fill_params[data_param] = [to_str_if_uuid(row[data_pkey]) for row in result]
+                    self.logger.info(f"Changed feature=* to {data_param}={fill_params[data_param]}")
                     del fill_params["feature"]
             elif fill_params.get("feature") is not None:
                 fill_params[data_param] = fill_params["feature"].split(",")
-                self.logger.info("Changed feature=%s to %s=%s" % (fill_params["feature"], data_param, fill_params[data_param]))
+                self.logger.info(f"Changed feature={fill_params['feature']} to {data_param}={fill_params[data_param]}")
                 if data_param != "feature":
                     del fill_params["feature"]
             elif fill_params.get(data_param) is not None:
@@ -241,7 +248,9 @@ class ReportCompiler:
                     if single_report:
                         nestedKlass = param.getNestedType()
                         if not nestedKlass:
-                            self.logger.error("Compiling with single_report=true, but %s is not defined as an array parameter" % data_param)
+                            self.logger.error(
+                                f"Compiling with single_report=true, but {data_param} is not defined as an array parameter"
+                            )
                             return None
                         try:
                             data_param_list = self.ArrayList()
@@ -249,17 +258,19 @@ class ReportCompiler:
                                 data_param_list.add(jpype.JClass(nestedKlass)(value))
                             fill_params[data_param] = data_param_list
                         except Exception as e:
-                            self.logger.debug(f"Cannot cast array parameter {data_param} items to Java class {str(nestedKlass)}: {e}")
+                            self.logger.debug(
+                                f"Cannot cast array parameter {data_param} items to Java class {nestedKlass}: {e}"
+                            )
                     else:
                         try:
                             fill_params[data_param] = [jpype.JClass(klass)(entry) for entry in fill_params[name]]
                         except Exception as e:
-                            self.logger.debug(f"Cannot cast array parameter {data_param} items to Java class {str(klass)}: {e}")
+                            self.logger.debug(f"Cannot cast array parameter {data_param} items to Java class {klass}: {e}")
                 else:
                     try:
                         fill_params[name] = jpype.JClass(klass)(fill_params[name])
                     except Exception as e:
-                        self.logger.debug(f"Cannot cast parameter {name} to Java class {str(klass)}: {e}")
+                        self.logger.debug(f"Cannot cast parameter {name} to Java class {klass}: {e}")
 
         # Collect subreport datasources and inject them into fill_params
         opened_connections = []
@@ -268,8 +279,8 @@ class ReportCompiler:
         # Fill report
         conn = self.resolve_datasource(datasource, report_file, opened_connections)
 
-        self.logger.info("Filling report %s" % template)
-        self.logger.info("Report parameters: %s" % str(fill_params))
+        self.logger.info(f"Filling report {template}")
+        self.logger.info(f"Report parameters: {fill_params}")
         # Compile, fill and export report
         jasper_prints = self.ArrayList()
         try:
@@ -278,13 +289,25 @@ class ReportCompiler:
                     feature_ids = fill_params[data_param]
                     for feature_id in feature_ids:
                         fill_params[data_param] = feature_id
-                        jasper_prints.add(self.SimpleExporterInputItem(self.JasperFillManager.getInstance(self.jContext).fill(jasper_report, fill_params, conn)))
+                        jasper_prints.add(
+                            self.SimpleExporterInputItem(
+                                self.JasperFillManager.getInstance(self.jContext).fill(jasper_report, fill_params, conn)
+                            )
+                        )
                 else:
-                    jasper_prints.add(self.SimpleExporterInputItem(self.JasperFillManager.getInstance(self.jContext).fill(jasper_report, fill_params, conn)))
+                    jasper_prints.add(
+                        self.SimpleExporterInputItem(
+                            self.JasperFillManager.getInstance(self.jContext).fill(jasper_report, fill_params, conn)
+                        )
+                    )
             else:
-                jasper_prints.add(self.SimpleExporterInputItem(self.JasperFillManager.getInstance(self.jContext).fill(jasper_report, fill_params, conn)))
+                jasper_prints.add(
+                    self.SimpleExporterInputItem(
+                        self.JasperFillManager.getInstance(self.jContext).fill(jasper_report, fill_params, conn)
+                    )
+                )
         except Exception as e:
-            self.logger.error("Exception compiling/filling report: %s" % e)
+            self.logger.error(f"Exception compiling/filling report: {e}")
             self.logger.debug(traceback.format_exc())
             self.print_memory_usage()
 
@@ -304,7 +327,7 @@ class ReportCompiler:
         with open(report_filename) as fh:
             doc = ElementTree.parse(fh)
         if not doc:
-            self.logger.error("Failed to read report %s" % report_filename)
+            self.logger.error(f"Failed to read report {report_filename}")
             return None
         root = doc.getroot()
         namespace = {'jasper': 'http://jasperreports.sourceforge.net/jasperreports'}
@@ -312,31 +335,32 @@ class ReportCompiler:
         # Iterate over subreports, filter out unpermitted reports, compile permitted reports
         subreports = root.findall(".//jasper:subreport", namespace)
         for subreport in subreports:
-            connectionExpression = subreport.find("./jasper:connectionExpression", namespace)
             subreportExpression = subreport.find("./jasper:subreportExpression", namespace)
-            subreport_filename = self.evaluate_subreport_expression(subreportExpression.text, tmpdir, os.path.dirname(temp_report_filename))
+            subreport_filename = self.evaluate_subreport_expression(
+                subreportExpression.text, tmpdir, os.path.dirname(temp_report_filename)
+            )
             subreport_template = os.path.relpath(subreport_filename, tmpdir)[:-7]
-            self.logger.info("Subreport filename %s" % subreport_filename)
-            self.logger.info("Subreport template %s" % subreport_template)
+            self.logger.info(f"Subreport filename {subreport_filename}")
+            self.logger.info(f"Subreport template {subreport_template}")
             if os.path.exists(os.path.join(self.report_dir, subreport_template + ".jrxml")):
                 if self.permit_subreports or subreport_template in permitted_resources:
-                    subreportExpression.text = '"%s"' % subreport_filename
+                    subreportExpression.text = f'"{subreport_filename}"'
                     subreport_jasper = self.compile_report(subreport_template, tmpdir, permitted_resources)
                     if not subreport_jasper:
                         return None
                 else:
-                    self.logger.info("Filtering out unpermitted subreport %s" % subreport_template)
+                    self.logger.info(f"Filtering out unpermitted subreport {subreport_template}")
                     subreportExpression.text = ""
             else:
-                self.logger.warning("Subreport path does not exist: %s" % subreport_filename)
+                self.logger.warning(f"Subreport path does not exist: {subreport_filename}")
                 return None
 
         # Write modified jrxml
-        self.logger.info("Saving filtered report to %s" % temp_report_filename)
+        self.logger.info(f"Saving filtered report to {temp_report_filename}")
         ElementTree.register_namespace("", "http://jasperreports.sourceforge.net/jasperreports")
         ElementTree.ElementTree(root).write(temp_report_filename)
 
-        self.logger.info("Compiling %s" % temp_report_filename)
+        self.logger.info(f"Compiling {temp_report_filename}")
         output_name = temp_report_filename[:-6] + ".jasper"
         self.JasperCompileManager.getInstance(self.jContext).compileToFile(temp_report_filename, output_name)
         return output_name
@@ -350,10 +374,12 @@ class ReportCompiler:
                     if not subreport_expression:
                         continue
                     subreport_file = self.evaluate_subreport_expression(subreport_expression, report_dir, parent_dir)
-                    self.logger.info("Collecting params of %s" % subreport_file)
+                    self.logger.info(f"Collecting params of {subreport_file}")
                     subreport_conn = self.jasper_prop_text_value(element.getConnectionExpression())
                     subreport = self.JRLoader.loadObjectFromFile(subreport_file)
-                    subreport_datasource = self.jasper_prop_value(subreport.getProperty("com.jaspersoft.studio.data.defaultdataadapter"))
+                    subreport_datasource = self.jasper_prop_value(
+                        subreport.getProperty("com.jaspersoft.studio.data.defaultdataadapter")
+                    )
                     for param in subreport.getParameters():
                         name = param.getName()
                         klass = param.getValueClass()
@@ -361,11 +387,15 @@ class ReportCompiler:
                             try:
                                 fill_params[name] = jpype.JClass(klass)(fill_params[name])
                             except Exception as e:
-                                self.logger.debug(f"Cannot cast parameter {name} to Java class {str(klass)}: {e}")
+                                self.logger.debug(f"Cannot cast parameter {name} to Java class {klass}: {e}")
                     m = re.match(r'^\$P\{(\w+)\}$', subreport_conn or "")
                     if m:
-                        fill_params[m.group(1)] = self.resolve_datasource(subreport_datasource, subreport_file, opened_connections)
-                    self.collect_subreport_params(subreport, fill_params, opened_connections, subreport_file, os.path.dirname(subreport_file))
+                        fill_params[m.group(1)] = self.resolve_datasource(
+                            subreport_datasource, subreport_file, opened_connections
+                        )
+                    self.collect_subreport_params(
+                        subreport, fill_params, opened_connections, subreport_file, os.path.dirname(subreport_file)
+                    )
 
     def jasper_prop_value(self, prop):
         return str(prop) if prop else None
@@ -374,7 +404,7 @@ class ReportCompiler:
         return str(prop.getText()) if prop else None
 
     def evaluate_subreport_expression(self, expr, report_dir, parent_dir):
-        expr = expr.replace('$P{REPORT_DIR}', '"%s"' % report_dir)
+        expr = expr.replace('$P{REPORT_DIR}', f'"{report_dir}"')
         parts = re.findall(r'(["\'])(.*?)\1', expr) or []
         path = ("".join(p[1] for p in parts))
         if not os.path.isabs(path):
@@ -391,11 +421,12 @@ class ReportCompiler:
     def print_memory_usage(self):
         memory_mxbean = self.ManagementFactory.getMemoryMXBean()
         heap_memory_usage = memory_mxbean.getHeapMemoryUsage()
+        heap_cur = self.human_size(heap_memory_usage.getUsed())
+        heap_max = self.human_size(heap_memory_usage.getMax())
         non_heap_memory_usage = memory_mxbean.getNonHeapMemoryUsage()
-        self.logger.debug("Memory usage: heap=%s / %s, non-heap=%s / %s" % (
-            self.human_size(heap_memory_usage.getUsed()), self.human_size(heap_memory_usage.getMax()),
-            self.human_size(non_heap_memory_usage.getUsed()), self.human_size(non_heap_memory_usage.getMax()))
-        )
+        nonheap_cur = self.human_size(non_heap_memory_usage.getUsed())
+        nonheap_max = self.human_size(non_heap_memory_usage.getMax())
+        self.logger.debug(f"Memory usage: heap={heap_cur} / {heap_max}, non-heap={nonheap_cur} / {nonheap_max}")
 
     def get_document(self, config, permitted_resources, tenant, template, fill_params, format):
         """Return report with specified template and format.
@@ -409,7 +440,7 @@ class ReportCompiler:
         """
         self.print_memory_usage()
 
-        self.logger.info("Requested report template %s format %s" % (template, format))
+        self.logger.info(f"Requested report template {template} format {format}")
 
         resources = (config.resources() or {}).get('document_templates', [])
 
@@ -417,17 +448,19 @@ class ReportCompiler:
         if not os.path.isabs(self.report_dir):
             self.report_dir = os.path.abspath(self.report_dir)
         self.permit_subreports = config.get('permit_subreports', False)
-        self.logger.info("Report dir is '%s'" % self.report_dir)
-        self.logger.info("permit_subreports: %d" % self.permit_subreports)
+        self.logger.info(f"Report dir is '{self.report_dir}'")
+        self.logger.info(f"permit_subreports: {self.permit_subreports}")
 
         if template not in permitted_resources:
-            self.logger.info("Missing permissions for template '%s'", template)
-            return 404, "Missing or restricted template: %s" % template
+            self.logger.info(f"Missing permissions for template '{template}'")
+            return 404, f"Missing or restricted template: {template}"
 
         report_filename = os.path.abspath(os.path.join(self.report_dir, template))
-        if not (os.path.isfile(report_filename + ".jrxml") or (self.permit_subreports and os.path.isfile(report_filename + ".jasper"))):
-            self.logger.info("Template '%s' not found", template)
-            return 404, "Missing or restricted template: %s" % template
+        if not (os.path.isfile(report_filename + ".jrxml") or (
+            self.permit_subreports and os.path.isfile(report_filename + ".jasper"))
+        ):
+            self.logger.info(f"Template '{template}' not found")
+            return 404, f"Missing or restricted template: {template}"
 
         # Set resource dir in fill_params
         fill_params["REPORT_DIR"] = self.report_dir.rstrip("/") + "/"
@@ -505,7 +538,7 @@ class ReportCompiler:
             exporter.exportReport()
             result = io.BytesIO(outputStream.toByteArray())
         except Exception as e:
-            self.logger.error("Exception exporting report to %s: %s" % (format, e))
+            self.logger.error(f"Exception exporting report to {format}: {e}")
             return 500, "Failed to export report"
 
         self.print_memory_usage()
