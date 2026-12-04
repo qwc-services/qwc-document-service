@@ -19,9 +19,8 @@ COPY libs.txt /srv/qwc_service/libs.txt
 COPY --from=ghcr.io/astral-sh/uv:alpine3.20 /usr/local/bin/uv /usr/local/bin/uvx /bin/
 
 RUN \
-    apk add --no-cache --update shadow python3 py3-pip py3-gunicorn && \
-    apk add --no-cache --update --virtual runtime-deps postgresql-libs openjdk21-jdk openjdk21-jre ttf-dejavu && \
-    apk add --no-cache --update --virtual build-deps postgresql-dev g++ python3-dev && \
+    apk add --no-cache --update --virtual runtime-deps py3-gunicorn libpq openjdk21-jdk openjdk21-jre ttf-dejavu && \
+    apk add --no-cache --update --virtual build-deps libpq-dev g++ musl-dev python3-dev && \
     if [ "${UPDATE_DEPS}" = "true" ]; then \
         uv lock --upgrade; \
     fi && \
