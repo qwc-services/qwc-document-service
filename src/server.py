@@ -11,7 +11,7 @@ from concurrent.futures.process import BrokenProcessPool
 import jpype
 import requests
 from flask import Flask, jsonify, make_response, request, send_file
-from flask_restx import Resource
+from flask_restx import Resource, fields
 from qwc_services_core.api import Api
 from qwc_services_core.app import app_nocache
 from qwc_services_core.auth import auth_manager, get_identity, optional_auth
@@ -62,8 +62,6 @@ app.wsgi_app = TenantPrefixMiddleware(app.wsgi_app)
 app.session_interface = TenantSessionInterface()
 
 app.wsgi_app = PrefixMiddleware(app.wsgi_app, os.environ.get('SERVICE_MOUNTPOINT', ''))
-
-config_handler = RuntimeConfig("document", app.logger)
 
 def get_identity_or_auth(config):
     identity = get_identity()
@@ -123,7 +121,7 @@ class Worker:
             jpype.java.lang.System.setOut(jpype.java.io.PrintStream(jpype.java.io.File(os.path.join(tmpdir, "stdout"))))
             jpype.java.lang.System.setErr(jpype.java.io.PrintStream(jpype.java.io.File(os.path.join(tmpdir, "stderr"))))
 
-            locale = config.get('locale', 'en_US')
+            locale = config.get('locale')
             lang, country = locale.split("_")
             Locale = jpype.java.util.Locale
             Locale.setDefault(Locale(lang, country))
@@ -178,6 +176,7 @@ class Document(Resource):
         Query parameters are passed to the reporting engine.
         """
         tenant = tenant_handler.tenant()
+        config_handler = RuntimeConfig("document", app.logger, 'qwc-document-service.json')
         config = config_handler.tenant_config(tenant)
         identity = get_identity_or_auth(config)
         permissions_handler = PermissionsReader(tenant, app.logger)
@@ -233,6 +232,32 @@ class Document(Resource):
         else:
             return make_response(result, code)
 
+""" service info endpoint """
+@api.route("/service_info")
+class ServiceInfo(Resource):
+    def get(self):
+        return jsonify({
+            "name": "document"
+        })
+
+""" schema endpoint """
+@api.route("/schema.json")
+class ConfigSchema(Resource):
+    def get(self):
+        with open(RuntimeConfig.schema_path('qwc-document-service.json')) as fh:
+            return jsonify(json.load(fh))
+
+""" config validation endpoint """
+@api.route("/validate_config")
+class ValidateConfig(Resource):
+    @api.expect((fields.Raw(), "JSON service config"))
+    def post(self):
+        handler = RuntimeConfig("document", app.logger, 'qwc-document-service.json')
+        config = request.get_json()
+        if config is None:
+            return jsonify({"errors": "Invalid or missing JSON payload"}), 400
+
+        return jsonify(handler.validate(config))
 
 """ readyness probe endpoint """
 @app.route("/ready", methods=['GET'])

@@ -91,7 +91,7 @@ class ReportCompiler:
                     face = "Italic"
                 custom_fonts[font_name] = custom_fonts.get(font_name, {})
                 custom_fonts[font_name][face] = fontpath
-            except Exception:  # noqa: PERF203
+            except Exception:
                 filename = os.path.basename(fontpath)
                 name, face = (filename[:-4] + "-Regular").split("-")[0:2]
                 custom_fonts[name] = custom_fonts.get(name, {})
@@ -444,10 +444,10 @@ class ReportCompiler:
 
         resources = (config.resources() or {}).get('document_templates', [])
 
-        self.report_dir = config.get('report_dir', '/reports').rstrip('/')
+        self.report_dir = config.get('report_dir').rstrip('/')
         if not os.path.isabs(self.report_dir):
             self.report_dir = os.path.abspath(self.report_dir)
-        self.permit_subreports = config.get('permit_subreports', False)
+        self.permit_subreports = config.get('permit_subreports')
         self.logger.info(f"Report dir is '{self.report_dir}'")
         self.logger.info(f"permit_subreports: {self.permit_subreports}")
 
@@ -482,9 +482,9 @@ class ReportCompiler:
         virtualizerConfig = config.get('virtualizer')
 
         if virtualizerConfig:
-            swapfileBlocksize = virtualizerConfig.get('swapfile_blocksize', 4096)
-            swapfileMinGrowCount = virtualizerConfig.get('swapfile_mingrowcount', 100)
-            virtualizerMaxsize = virtualizerConfig.get('virtualizer_maxsize', 5)
+            swapfileBlocksize = virtualizerConfig.get('swapfile_blocksize')
+            swapfileMinGrowCount = virtualizerConfig.get('swapfile_mingrowcount')
+            virtualizerMaxsize = virtualizerConfig.get('virtualizer_maxsize')
 
             swapFile = self.JRSwapFile(tmpdir, swapfileBlocksize, swapfileMinGrowCount)
             virtualizer = self.JRSwapFileVirtualizer(virtualizerMaxsize, swapFile, True)

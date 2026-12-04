@@ -32,6 +32,7 @@ RUN \
     apk del build-deps
 
 COPY src /srv/qwc_service/
+COPY schemas /srv/qwc_service/schemas/
 COPY entrypoint.sh /entrypoint.sh
 
 ENV LD_LIBRARY_PATH=/usr/lib/jvm/java-21-openjdk/lib/server
